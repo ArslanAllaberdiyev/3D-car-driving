@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Black Supercar Sim</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #87ceeb; touch-action: none; font-family: sans-serif;
+        user-select: none;
+          
+        }
+        #controls {
+            position: absolute; bottom: 30px; width: 100%;
+            display: flex; justify-content: space-around; pointer-events: none; z-index: 10;
+        }
+        .btn {
+            width: 75px; height: 75px; background: rgba(0,0,0,0.4);
+            border-radius: 50%; color: white; display: flex;
+            align-items: center; justify-content: center;
+            font-weight: bold; pointer-events: auto; user-select: none;
+            border: 2px solid rgba(255,255,255,0.3);
+        }
+        .btn:active { background: rgba(0, 0, 0, 0.88); }
+        #speed-ui { 
+            position: absolute; top: 55px; width: 100%; text-align: center; 
+            color: #111; font-size: 28px; font-weight: 900; z-index: 10;
+        }
+        #name{
+          position: absolute;
+          top: 15px;
+          text-align: center;
+          width: 100%;
+          font-size: 30px;
+        }
+
+    </style>
+</head>
+<body>
+  <div id="name">
+    Arslan Allaberdiyev 
+  </div>
+    <div id="speed-ui"><span id="speed">0</span> KM/H</div>
+    
+    <div id="controls">
+        <div style="display: flex; gap: 15px;">
+            <div class="btn" id="left">L</div>
+            <div class="btn" id="right">R</div>
+        </div>
+        <div style="display: flex; gap: 15px;">
+            <div class="btn" id="brake">B</div>
+            <div class="btn" id="gas">GAS</div>
+        </div>
+    </div>
+
+    <canvas id="scene"></canvas>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+    <script>
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87ceeb);
+        scene.fog = new THREE.Fog(0x87ceeb, 50, 300);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('scene'), antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+        // Lights
+        scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+        const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+        sun.position.set(10, 20, 10);
+        scene.add(sun);
+
+        // Ground
+        const grid = new THREE.GridHelper(5000, 250, 0x666666, 0xffffff);
+        scene.add(grid);
+
+        // --- Black Car with Wheels ---
+        const car = new THREE.Group();
+        
+        // Body (Matte Black)
+        const body = new THREE.Mesh(
+            new THREE.BoxGeometry(1.5, 0.5, 3.2), 
+            new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.1, metalness: 0.9 })
+        );
+        body.position.y = 0.6;
+        car.add(body);
+
+        // Cabin
+        const cabin = new THREE.Mesh(
+            new THREE.BoxGeometry(1.2, 0.4, 1.5),
+            new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 1 })
+        );
+        cabin.position.set(0, 1.0, 0.2);
+        car.add(cabin);
+
+        // Wheels
+        const wheels = [];
+        const wGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.4, 24);
+        const wMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
+        const wheelPositions = [[-0.8, 1.1], [0.8, 1.1], [-0.8, -1.1], [0.8, -1.1]];
+        
+        wheelPositions.forEach(pos => {
+            const w = new THREE.Mesh(wGeo, wMat);
+            w.rotation.z = Math.PI / 2;
+            w.position.set(pos[0], 0.4, pos[1]);
+            car.add(w);
+            wheels.push(w);
+        });
+
+        // Tail Lights
+        const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.15, 0.1), new THREE.MeshBasicMaterial({color: 0x440000}));
+        tailL.position.set(-0.5, 0.7, 1.6);
+        const tailR = tailL.clone();
+        tailR.position.x = 0.5;
+        car.add(tailL, tailR);
+
+        scene.add(car);
+
+        // Controls
+        const input = { gas: 0, brake: 0, left: 0, right: 0 };
+        const setupBtn = (id, key) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); input[key] = 1; });
+            el.addEventListener('touchend', (e) => { e.preventDefault(); input[key] = 0; });
+        };
+        ['gas', 'brake', 'left', 'right'].forEach(k => setupBtn(k, k));
+
+        let speed = 0;
+        let angle = 0;
+        const TOP_SPEED = 2.33; // 280 KM/H
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // 1. Acceleration Logic
+            if (input.gas) {
+                // Takes roughly 3 seconds to reach full acceleration potential from stop
+                speed += 0.0035; 
+            } else if (input.brake) {
+                speed -= 0.02; // Strong brake
+            } else {
+                // Steady speed / Minimal pace fall (Coasting)
+                speed *= 0.9992; 
+            }
+
+            speed = Math.max(0, Math.min(speed, TOP_SPEED));
+
+            // 2. Turning (Radius increases with speed)
+            if (speed > 0.01) {
+                const turnSpeed = 0.035 / (1 + speed * 0.5); 
+                if (input.left) angle += turnSpeed;
+                if (input.right) angle -= turnSpeed;
+            }
+
+            // Movement Physics
+            car.position.z -= Math.cos(angle) * speed;
+            car.position.x -= Math.sin(angle) * speed;
+            car.rotation.y = angle;
+
+            // Wheel Rotation
+            wheels.forEach(w => w.rotation.x -= speed * 2.5);
+
+            // 3. Brake Light Logic (Only B button makes them bright)
+            const brakeActive = input.brake === 1;
+            tailL.material.color.setHex(brakeActive ? 0xff0000 : 0x440000);
+            tailR.material.color.setHex(brakeActive ? 0xff0000 : 0x440000);
+
+            // Camera
+            const camOffset = new THREE.Vector3(0, 4, 9).applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+            camera.position.lerp(car.position.clone().add(camOffset), 0.1);
+            camera.lookAt(car.position);
+
+            document.getElementById('speed').innerText = Math.round(speed * 120);
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
